@@ -72,6 +72,10 @@ navigation:
                 icon: fa-brands fa-claude
                 path: ./getting-started/quick-start/claude-code.mdx
                 slug: claude-code
+              - page: "OpenShell"
+                icon: fa-solid fa-shield-halved
+                path: ./getting-started/quick-start/openshell.mdx
+                slug: openshell
               - page: "Hermes Agent"
                 icon: fa-solid fa-terminal
                 path: ./getting-started/quick-start/hermes.mdx

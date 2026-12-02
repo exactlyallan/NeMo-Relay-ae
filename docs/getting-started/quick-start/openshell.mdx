@@ -1,0 +1,434 @@
+---
+title: "OpenShell Quickstart for NeMo Relay"
+sidebar-title: "OpenShell"
+slug: getting-started/quick-start/openshell
+description: "Trace Codex or Claude Code inside OpenShell, inspect model calls in Phoenix, and join receipts to security decisions."
+position: 5
+---
+{/* SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0 */}
+
+{/* quickstart-scenario
+{
+  "schema": 1,
+  "id": "openshell",
+  "mode": "live",
+  "shells": ["bash"],
+  "cwd": "relay-openshell-quickstart",
+  "requires": {
+    "platform": "Linux x86_64 or arm64",
+    "docker": ">=28.0",
+    "openshell": "0.1.11",
+    "python": ">=3.11",
+    "uv": "available"
+  },
+  "setup": [
+    "Dedicated local OpenShell gateway using the Docker compute driver",
+    "Agent trace relay enabled and connected to a local Phoenix instance",
+    "Selected agent, provider profile, provider API key, and accessible model",
+    "Model calls run manually for the selected Codex or Claude Code alternative"
+  ],
+  "inputs": {
+    "OPENSHELL_GATEWAY": {"kind": "env"},
+    "AGENT": {"kind": "env"},
+    "MODEL": {"kind": "env"}
+  },
+  "fresh": ["logs/events.jsonl", "logs/supervisor.log", "logs/verified.txt"],
+  "checks": [
+    {
+      "kind": "atof",
+      "path": "logs/events.jsonl",
+      "version": "0.1",
+      "paired_scopes": [{"category": "llm"}],
+      "marks": ["openshell.request.receipt"]
+    },
+    {
+      "kind": "file-equals",
+      "path": "logs/verified.txt",
+      "value": "RELAY_OPENSHELL_QUICKSTART_OK",
+      "trim": true
+    }
+  ]
+}
+*/}
+
+This Quickstart Guide walks you through running Codex or Claude Code with NeMo
+Relay inside an [NVIDIA OpenShell](https://docs.nvidia.com/openshell/latest/about/overview)
+sandbox. Relay records model calls in Agent Trajectory Observability Format
+(ATOF) and exports traces to [Phoenix](/user-guides/connecting-to-observability-platforms/phoenix).
+Use the traces to inspect successful and blocked model requests and find the
+corresponding OpenShell security records.
+
+The agent sends model requests to a standalone Relay gateway in the same
+sandbox. OpenShell enforces network and credential policy on Relay's outgoing
+requests. Its supervisor forwards Relay's OpenInference traces to Phoenix.
+
+<Note title="Tracing coverage">
+This setup traces model requests forwarded through Relay and captures receipts
+from OpenShell's HTTP inspection. Tracing complete agent turns and tool
+execution also requires the selected agent's
+[lifecycle integration](/nemo-relay-cli/plugin-installation).
+Receipt capture does not cover direct HTTP calls from agents or tools,
+passthrough routes, or WebSocket frames. Refer to
+[OpenShell Request Receipts](/nemo-relay-cli/gateway-reference#openshell-request-receipts)
+for details.
+</Note>
+
+Relay and OpenShell can also be combined with other agents, such as
+[pi](/getting-started/quick-start/pi) or [Hermes Agent](/getting-started/quick-start/hermes),
+using each agent's Relay integration and OpenShell policies. This guide
+covers the Codex and Claude Code configuration.
+
+## Prerequisites
+
+Before you start, make sure you have:
+
+- A Linux x86_64 or arm64 host with Docker Engine 28.0 or newer running
+- [OpenShell 0.1.11 installed](https://docs.nvidia.com/openshell/latest/about/installation),
+  with a dedicated local gateway using its Docker driver
+- Permission to build images, inspect supervisor container logs, and restart
+  that gateway
+- Python 3.11 or newer and `uv` on the host
+- An OpenAI API key and Responses-compatible model for Codex, or an Anthropic
+  API key and model for Claude Code
+
+Use a dedicated OpenShell gateway: this guide changes its trace-export
+configuration and restarts it before creating the sandbox.
+
+Use API credentials for this example. Configure the key in the host environment
+through your usual credential mechanism. OpenShell stores the key and injects
+an opaque placeholder into the sandbox. A Codex or Claude subscription login
+alone does not provide the provider profile used by this guide.
+
+The image installs Relay 1.0.0, Codex 0.172.0, and Claude Code 2.1.273;
+choose one agent below.
+Hosted inference is used, so this guide requires no GPU or local model server.
+
+For a compatible inference gateway, update Relay's upstream URL and the
+OpenShell profile's host and credential binding together. Use a model ID and
+authentication scheme supported by that gateway.
+
+## Quickstart Steps
+
+To quickly get started with NeMo Relay, complete the following steps:
+
+<Steps toc={true}>
+
+### Prepare the sandbox image
+
+On the OpenShell host, create a working directory:
+
+{/* quickstart-block {"id":"workspace","role":"run","cwd":".","session":"main","timeout_seconds":30} */}
+```bash
+mkdir relay-openshell-quickstart
+cd relay-openshell-quickstart
+mkdir logs
+```
+
+Save these four files in the directory. The image installs both agents and the
+pinned Relay release; the selected agent runs separately from Relay.
+
+{/* quickstart-block {"id":"dockerfile","role":"file","cwd":"relay-openshell-quickstart","path":"Dockerfile"} */}
+<Code src="_code/openshell/Dockerfile" language="dockerfile" title="Dockerfile" />
+
+{/* quickstart-block {"id":"relay-config","role":"file","cwd":"relay-openshell-quickstart","path":"config.toml"} */}
+<Code src="_code/openshell/config.toml" language="toml" title="config.toml" />
+
+{/* quickstart-block {"id":"plugins","role":"file","cwd":"relay-openshell-quickstart","path":"plugins.toml"} */}
+<Code src="_code/openshell/plugins.toml" language="toml" title="plugins.toml" />
+
+{/* quickstart-block {"id":"agent-runner","role":"file","cwd":"relay-openshell-quickstart","path":"run-agent.sh"} */}
+<Code src="_code/openshell/run-agent.sh" language="bash" title="run-agent.sh" />
+
+The `openinference` endpoint retains receipt marks as events on model spans.
+`192.0.0.8` is OpenShell's reserved supervisor trace-relay address. The narrow
+`insecure_http_hosts` entry permits Relay to use HTTP for that mediated address;
+the workload does not connect directly to Phoenix.
+
+<Warning>
+Traces and ATOF files can contain prompts, responses, and provider metadata.
+Protect the logs and Phoenix instance even with full payload export disabled.
+</Warning>
+
+Build the image before entering the sandbox so package downloads do not need
+runtime network permissions:
+
+{/* quickstart-block {"id":"build-image","role":"run","cwd":"relay-openshell-quickstart","session":"main","timeout_seconds":900} */}
+```bash
+docker build -t relay-openshell-quickstart:1.0.0 .
+```
+
+### Select Codex or Claude Code
+
+Select the dedicated local gateway before creating providers. Replace
+`YOUR_LOCAL_GATEWAY_NAME` with the name of the Docker gateway on this host,
+as listed by `openshell gateway list`:
+
+{/* quickstart-block {"id":"select-gateway","role":"manual","cwd":"relay-openshell-quickstart","reason":"Select the operator's dedicated local Docker gateway; clear any direct endpoint override before targeting it by name"} */}
+```bash
+unset OPENSHELL_GATEWAY_ENDPOINT
+openshell gateway list
+export OPENSHELL_GATEWAY='YOUR_LOCAL_GATEWAY_NAME'
+openshell status
+```
+
+Keep `OPENSHELL_GATEWAY` set in the same host shell for the remaining commands.
+It selects the gateway for provider creation, sandbox creation, policy changes,
+and cleanup.
+
+Choose one tab. Replace the model placeholder with an ID that your provider
+account can access, and keep these variables in the host shell for later steps.
+
+<Tabs>
+<Tab title="Codex">
+Save the profile as `openai.yaml`. It authorizes the Relay executable that
+forwards requests, with HTTP inspection enabled:
+
+{/* quickstart-block {"id":"openai-profile","role":"file","cwd":"relay-openshell-quickstart","path":"openai.yaml"} */}
+<Code src="_code/openshell/openai.yaml" language="yaml" title="openai.yaml" />
+
+With `OPENAI_API_KEY` configured on the host, import the profile and create
+the provider:
+
+{/* quickstart-block {"id":"select-codex","role":"manual","cwd":"relay-openshell-quickstart","reason":"Choose this alternative and a model accessible to the host's OPENAI_API_KEY; the key is read by OpenShell, not embedded in these files"} */}
+```bash
+export AGENT=codex
+export MODEL='YOUR_OPENAI_MODEL_ID'
+MODEL_HOST=api.openai.com
+MODEL_PATH=/v1/responses
+PROVIDER=relay-quickstart-openai
+openshell profile lint -f openai.yaml
+openshell profile import -f openai.yaml
+openshell provider create --name "$PROVIDER" --type "$PROVIDER" --from-existing
+```
+</Tab>
+<Tab title="Claude Code">
+Save the profile as `anthropic.yaml`:
+
+{/* quickstart-block {"id":"anthropic-profile","role":"file","cwd":"relay-openshell-quickstart","path":"anthropic.yaml"} */}
+<Code src="_code/openshell/anthropic.yaml" language="yaml" title="anthropic.yaml" />
+
+With `ANTHROPIC_API_KEY` configured on the host, import the profile and create
+the provider:
+
+{/* quickstart-block {"id":"select-claude","role":"manual","cwd":"relay-openshell-quickstart","reason":"Choose this alternative and a model accessible to the host's ANTHROPIC_API_KEY; the key is read by OpenShell, not embedded in these files"} */}
+```bash
+export AGENT=claude
+export MODEL='YOUR_ANTHROPIC_MODEL_ID'
+MODEL_HOST=api.anthropic.com
+MODEL_PATH=/v1/messages
+PROVIDER=relay-quickstart-anthropic
+openshell profile lint -f anthropic.yaml
+openshell profile import -f anthropic.yaml
+openshell provider create --name "$PROVIDER" --type "$PROVIDER" --from-existing
+```
+</Tab>
+</Tabs>
+
+### Start Phoenix and configure trace export
+
+On the OpenShell host, keep Phoenix running in a separate terminal:
+
+{/* quickstart-block {"id":"phoenix","role":"manual","cwd":".","reason":"Long-running local backend; keep this separate terminal open until verification is complete"} */}
+```bash
+PHOENIX_HOST=127.0.0.1 uvx --from arize-phoenix==21.0.0 phoenix serve
+```
+
+For a fresh Linux installation, save the following as
+`~/.config/openshell/gateway.toml`. If the dedicated gateway already has a
+configuration file, preserve its settings and merge only the
+`[openshell.gateway.otlp.agent]` table. Edit an existing table instead of adding
+a duplicate. Refer to [Gateway Configuration](https://docs.nvidia.com/openshell/latest/how-it-works/gateways/configuration#agent-trace-relay).
+
+{/* quickstart-block {"id":"agent-trace-relay","role":"manual","cwd":".","reason":"Operator-owned gateway configuration; merge this table into the dedicated gateway's existing configuration"} */}
+```toml
+[openshell]
+version = 2
+
+[openshell.gateway]
+compute_driver = "docker"
+
+[openshell.gateway.otlp.agent]
+enabled = true
+endpoint = "http://127.0.0.1:6006"
+protocol = "http/protobuf"
+```
+
+Run Phoenix, the Docker-backed OpenShell gateway, and the verifier on this
+Linux host. Keep the loopback endpoints as shown: the supervisor exports to
+Phoenix on this host, and the verifier queries its local API. Refer to the
+[Phoenix connection guide](/user-guides/connecting-to-observability-platforms/phoenix)
+for other deployment options outside this quick start.
+
+For the Linux user service installed by OpenShell, restart the dedicated gateway
+and check its status:
+
+{/* quickstart-block {"id":"restart-gateway","role":"manual","cwd":".","reason":"Restart only the dedicated gateway; other deployment methods have their own restart procedure"} */}
+```bash
+systemctl --user restart openshell-gateway
+openshell status
+```
+
+If the first status check reports that the listener is not ready, repeat
+`openshell status` after the service finishes starting.
+
+Open [Phoenix](http://127.0.0.1:6006). If the host is remote, forward port 6006
+to your workstation over SSH before opening the UI. Keep the UI bound to loopback.
+
+### Start Relay inside OpenShell
+
+Start the standalone gateway as the sandbox's main process:
+
+{/* quickstart-block {"id":"create-sandbox","role":"manual","cwd":"relay-openshell-quickstart","reason":"Uses the provider selected in one of the two agent alternatives and the dedicated Docker-backed gateway"} */}
+```bash
+openshell sandbox create \
+  --name relay-openshell \
+  --from relay-openshell-quickstart:1.0.0 \
+  --provider "$PROVIDER" \
+  --env OTEL_TRACES_EXPORTER=none \
+  --env OTEL_LOGS_EXPORTER=none \
+  --env OTEL_METRICS_EXPORTER=none \
+  --detach \
+  -- nemo-relay --config /sandbox/config.toml --bind 127.0.0.1:4040
+```
+
+The three exporter variables disable automatic export from `OTEL_*` defaults;
+the explicitly configured OpenInference endpoint remains enabled. This avoids a
+duplicate `gen_ai` trace projection, which would omit the receipts. OpenShell's
+agent trace relay accepts traces; it discards agent logs and metrics sent there.
+
+Running the gateway and agent separately also avoids the
+[wrapped launcher's process-group signaling requirement](/operate-and-troubleshoot/troubleshooting#coding-agent-cannot-launch-in-a-sandbox).
+
+Enable JSON security records for this sandbox and allow one default poll cycle
+for the setting to reach its supervisor:
+
+{/* quickstart-block {"id":"enable-audit","role":"run","cwd":"relay-openshell-quickstart","session":"main","timeout_seconds":60} */}
+```bash
+openshell settings set relay-openshell --key ocsf_json_enabled --value true
+sleep 12
+```
+
+Create a network rule that permits model requests through Relay:
+
+{/* quickstart-block {"id":"allow-rule","role":"manual","cwd":"relay-openshell-quickstart","reason":"Uses the provider host selected in the agent tab; --wait confirms the sandbox applied this revision"} */}
+```bash
+openshell policy update relay-openshell \
+  --rule-name quickstart_model \
+  --binary /usr/local/bin/nemo-relay \
+  --add-endpoint "$MODEL_HOST:443:read-write:rest:enforce" \
+  --wait
+```
+
+### Make an allowed and a blocked model call
+
+Run the selected agent as a separate process in the sandbox:
+
+{/* quickstart-block {"id":"allowed-call","role":"run","cwd":"relay-openshell-quickstart","session":"main","timeout_seconds":300} */}
+```bash
+openshell sandbox exec --name relay-openshell -- \
+  /sandbox/run-agent.sh "$AGENT" "$MODEL"
+```
+
+The agent should reply with `RELAY_OPENSHELL_RESPONSE_OK`. In Phoenix's
+`relay-openshell-quickstart` project, open the model span and find its
+`openshell.request.receipt` event. It should have a successful HTTP status.
+
+From the host, add an explicit denial for the selected model route:
+
+{/* quickstart-block {"id":"deny-rule","role":"manual","cwd":"relay-openshell-quickstart","reason":"Deliberately blocks the next model request; a matching deny takes precedence over the provider's allow"} */}
+```bash
+openshell policy update relay-openshell \
+  --rule-name quickstart_model \
+  --binary /usr/local/bin/nemo-relay \
+  --add-deny "$MODEL_HOST:443:POST:$MODEL_PATH" \
+  --wait
+```
+
+Run the same agent command again. This time an API error and a nonzero command
+exit are expected; the agent may retry before stopping:
+
+{/* quickstart-block {"id":"blocked-call","role":"manual","cwd":"relay-openshell-quickstart","reason":"Expected policy-denial failure from the real agent; verification below requires a 403 receipt and the matching OpenShell denial record"} */}
+```bash
+openshell sandbox exec --name relay-openshell -- \
+  /sandbox/run-agent.sh "$AGENT" "$MODEL"
+```
+
+In Phoenix, open the failed model span and inspect its receipt event. These
+attributes use the prefix `nemo_relay.mark.data.`:
+
+| Event attribute | Expected evidence |
+| --- | --- |
+| `http_status` | `403` |
+| `request_id` | The UUID used to find the corresponding OpenShell security records |
+
+A receipt alone does not prove that OpenShell denied the request. The next step
+checks the original enforcement record with the same ID.
+
+### Verify the receipts against OpenShell decisions
+
+Collect the ATOF file and the supervisor's JSON stderr output while the sandbox
+is still running:
+
+{/* quickstart-block {"id":"collect-evidence","role":"run","cwd":"relay-openshell-quickstart","session":"main","timeout_seconds":60} */}
+```bash
+openshell sandbox download relay-openshell /sandbox/logs/events.jsonl logs/events.jsonl
+SUPERVISOR_ID=$(docker ps -q \
+  --filter 'label=openshell.ai/sandbox-name=relay-openshell' \
+  --filter 'label=openshell.ai/isolation-role=supervisor')
+test -n "$SUPERVISOR_ID"
+docker logs "$SUPERVISOR_ID" > logs/supervisor.log 2>&1
+```
+
+`openshell logs` returns shorthand records. Full JSON comes from the
+supervisor container's `OCSF-JSON` output, not from `sandbox exec` or a
+workload log file. See [OCSF JSON Export](https://docs.nvidia.com/openshell/latest/observability/ocsf-json-export).
+
+Save this verifier beside the other files. It checks completed Relay model
+scopes and joins a successful receipt and a 403 receipt to OpenShell HTTP
+records with `Allowed` and `Denied` actions. It also queries the local Phoenix
+API to confirm that both receipts arrived on the corresponding model spans:
+
+{/* quickstart-block {"id":"verifier","role":"file","cwd":"relay-openshell-quickstart","path":"verify.py"} */}
+<Code src="_code/openshell/verify.py" language="python" title="verify.py" />
+
+{/* quickstart-block {"id":"verify","role":"run","cwd":"relay-openshell-quickstart","session":"main","timeout_seconds":90} */}
+```bash
+python3 verify.py
+```
+
+A successful check prints:
+
+{/* quickstart-block {"id":"expected","role":"expected","cwd":"relay-openshell-quickstart","from":"verify","match":"exact-lines"} */}
+```text
+RELAY_OPENSHELL_QUICKSTART_OK
+```
+
+Use the same request UUID from Phoenix to select OpenShell records whose
+`metadata.correlation_uid` matches it. The records retain the individual
+control decisions; there can be several records for one request and several
+receipts for a retried model call. OpenShell's enforcement trace remains
+separate from the workload trace. The request ID connects the evidence without
+establishing identity or authorization.
+
+### Clean up
+
+After saving the evidence, delete the sandbox and provider created by this guide:
+
+{/* quickstart-block {"id":"cleanup","role":"manual","cwd":"relay-openshell-quickstart","reason":"Delete only this guide's disposable sandbox and selected provider after collecting evidence"} */}
+```bash
+openshell sandbox delete relay-openshell
+openshell provider delete "$PROVIDER"
+```
+
+Stop Phoenix with **Ctrl+C** in its terminal. For another run, remove the local
+logs and create a fresh sandbox so old receipts cannot satisfy the checks.
+
+</Steps>
+
+## Next Steps
+
+- [OpenShell Request Receipts](/nemo-relay-cli/gateway-reference#openshell-request-receipts)
+- [Codex Integration](/nemo-relay-cli/codex) and [Claude Code Integration](/nemo-relay-cli/claude-code)
+- [Connect to Phoenix](/user-guides/connecting-to-observability-platforms/phoenix)
+- [OpenShell Network Rules](https://docs.nvidia.com/openshell/latest/how-it-works/policies/network-rules)

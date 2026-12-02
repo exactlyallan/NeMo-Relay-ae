@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version = 1
+
+[[components]]
+kind = "observability"
+enabled = true
+
+[components.config]
+version = 4
+enable_full_payloads = false
+insecure_http_hosts = ["192.0.0.8"]
+
+[components.config.atof]
+enabled = true
+
+[[components.config.atof.sinks]]
+type = "file"
+output_directory = "/sandbox/logs"
+filename = "events.jsonl"
+mode = "overwrite"
+
+[components.config.opentelemetry]
+enabled = true
+
+[[components.config.opentelemetry.endpoints]]
+type = "openinference"
+endpoint = "http://192.0.0.8:4318/v1/traces"
+transport = "http_binary"
+service_name = "relay-openshell-quickstart"
+mark_projection = "event"
+
+[components.config.opentelemetry.endpoints.resource_attributes]
+"openinference.project.name" = "relay-openshell-quickstart"
