@@ -333,8 +333,54 @@ def run(scenario: dict[str, Any], version: str, cli: Path | None, folder: Path, 
                 ),
             )
             key.chmod(0o600)
+            # Rustls rejects a CA certificate used directly as a TLS server leaf.
+            # Keep the trust anchor separate from the server-auth certificate.
+            leaf, leaf_key = work / "fixture-leaf.crt", work / "fixture-leaf.key"
+            extensions = work / "fixture-leaf.ext"
+            extensions.write_text(
+                "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+                "extendedKeyUsage=serverAuth\nsubjectAltName=IP:" + host + "\n"
+            )
+            execute(
+                "fixture-leaf-request",
+                shell.command(
+                    "openssl",
+                    "req",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-keyout",
+                    leaf_key,
+                    "-out",
+                    work / "fixture.csr",
+                    "-subj",
+                    "/CN=OpenShell Quick Start fixture",
+                ),
+            )
+            execute(
+                "fixture-leaf-certificate",
+                shell.command(
+                    "openssl",
+                    "x509",
+                    "-req",
+                    "-in",
+                    work / "fixture.csr",
+                    "-CA",
+                    cert,
+                    "-CAkey",
+                    key,
+                    "-CAcreateserial",
+                    "-days",
+                    "1",
+                    "-extfile",
+                    extensions,
+                    "-out",
+                    leaf,
+                ),
+            )
+            leaf_key.chmod(0o600)
             with contextlib.ExitStack() as stack:
-                fixture = ModelFixture(host, cert, key, folder / "provider.jsonl")
+                fixture = ModelFixture(host, leaf, leaf_key, folder / "provider.jsonl")
                 fixture.start()
                 stack.callback(fixture.close)
                 services = Services(stack, folder, environment)
@@ -528,6 +574,17 @@ def run(scenario: dict[str, Any], version: str, cli: Path | None, folder: Path, 
                         variant["error"] = str(error)
                     finally:
                         if created:
+                            if variant["status"] == "failed":
+                                try:
+                                    execute(
+                                        "collect-failure-evidence",
+                                        blocks["collect-evidence"]["content"].replace("relay-openshell", name),
+                                        cwd=project,
+                                        timeout=60,
+                                        output=destination,
+                                    )
+                                except (ValueError, OSError, subprocess.SubprocessError) as error:
+                                    variant["evidence_error"] = str(error)
                             try:
                                 execute(
                                     "cleanup-after-failure",
