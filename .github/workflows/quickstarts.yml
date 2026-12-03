@@ -28,7 +28,7 @@ on:
         required: false
         type: string
       cases:
-        description: 'all, local, or comma-separated Quick Start IDs'
+        description: 'all, local, or comma-separated Quick Start IDs; openshell runs both agents on Linux Docker'
         default: all
         required: true
         type: string
@@ -149,8 +149,19 @@ jobs:
           uv sync --frozen --inexact --no-default-groups --group dev --no-install-project
           uv run --no-sync python -m unittest \
             scripts.tests.test_quickstart_execution \
+            scripts.tests.test_quickstart_openshell \
             scripts.tests.test_quickstart_programs \
             scripts.tests.test_quickstart_reruns
+
+      - name: Install pinned OpenShell execution tools
+        if: ${{ matrix.platform == 'linux-amd64' }}
+        env:
+          QUICKSTART_CASES: ${{ inputs.cases || 'all' }}
+        run: |
+          if [[ "$QUICKSTART_CASES" == all || ",$QUICKSTART_CASES," == *,openshell,* ]]; then
+            uv run --no-sync python scripts/quickstarts/openshell_tools.py --directory "$RUNNER_TEMP/openshell-bin"
+            printf '%s\n' "$RUNNER_TEMP/openshell-bin" >> "$GITHUB_PATH"
+          fi
 
       - name: Execute selected Quick Starts
         env:
@@ -191,7 +202,10 @@ jobs:
                   if 'error' in report:
                       summary.write(report['error'] + '\n\n')
                   for result in report['results']:
-                      summary.write(f"- {result['case']}: {result['status']}\n")
+                      reason = ': ' + result['reason'] if 'reason' in result else ''
+                      summary.write(f"- {result['case']}: {result['status']}{reason}\n")
+                      for variant in result.get('variants', []):
+                          summary.write(f"  - {variant['agent']}: {variant['status']}\n")
                   summary.write('\nCases without unattended adapters: ' + ', '.join(report.get('not_supported', [])) + '\n')
           PY
 
@@ -215,3 +229,9 @@ jobs:
             artifacts/quickstarts/*/workspace/*/uv.lock
             artifacts/quickstarts/*/workspace/*/package-lock.json
             artifacts/quickstarts/*/workspace/*/Cargo.lock
+            artifacts/quickstarts/openshell/*/result.json
+            artifacts/quickstarts/openshell/*/*.log
+            artifacts/quickstarts/openshell/*/phoenix-receipts.json
+            artifacts/quickstarts/openshell/*/workspace/*/logs/events.jsonl
+            artifacts/quickstarts/openshell/*/workspace/*/logs/supervisor.log
+            artifacts/quickstarts/openshell/*/workspace/*/logs/verified.txt

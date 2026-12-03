@@ -21,7 +21,7 @@ from typing import Any
 from uuid import uuid4
 
 from packaging.version import Version
-from quickstarts import agents, build, shell
+from quickstarts import agents, build, openshell, shell
 from quickstarts.assets import Assets, host_platform, sha256
 from quickstarts.provider import Fixture
 
@@ -32,7 +32,7 @@ CONTRACTS = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CONTRACTS)
 SURFACES = {
     **dict.fromkeys(agents.PYTHON_CASES | {"hermes"}, "python"),
-    **dict.fromkeys({"codex", "claude-code", "pi"}, "cli"),
+    **dict.fromkeys({"codex", "claude-code", "pi", "openshell"}, "cli"),
     "nodejs": "nodejs",
     "rust": "rust",
 }
@@ -45,7 +45,7 @@ def write_json(path: Path, value: Any) -> None:
 def inventory() -> dict[str, Any]:
     """The contracts own the case list; adapters explicitly declare executable coverage."""
     return {
-        page.stem: CONTRACTS.extract(page, shell.NAME)
+        page.stem: CONTRACTS.extract(page, "bash" if page.stem == "openshell" else shell.NAME)
         for page in sorted(CONTRACTS.PAGES.glob("*.mdx"))
         if page.stem != "index"
     }
@@ -70,6 +70,10 @@ def select_cases(cases: str, scenarios: dict[str, Any]) -> list[str]:
     if not selected:
         raise ValueError("No Quick Starts selected")
     return selected
+
+
+def applicable(name: str) -> bool:
+    return name != "openshell" or host_platform() in openshell.PLATFORMS
 
 
 execute = shell.execute
@@ -109,6 +113,8 @@ def run_case(
     folder: Path,
     hermes_ref: str = agents.HERMES_COMMIT,
 ) -> dict[str, Any]:
+    if name == "openshell":
+        return openshell.run(scenario, assets.version, resolved.get("cli"), folder, CONTRACTS)
     folder.mkdir()
     # uv discovers enclosing workspaces, so examples must execute outside this checkout.
     # Copy only evidence back; dependency environments and exported shell state are disposable.
@@ -332,7 +338,14 @@ def main() -> int:
     if args.list:
         print(
             json.dumps(
-                {name: {"mode": case["mode"], "supported": name in SURFACES} for name, case in inventory().items()},
+                {
+                    name: {
+                        "mode": case["mode"],
+                        "supported": name in SURFACES,
+                        **({"platforms": sorted(openshell.PLATFORMS)} if name == "openshell" else {}),
+                    }
+                    for name, case in inventory().items()
+                },
                 indent=2,
             )
         )
@@ -362,8 +375,9 @@ def main() -> int:
             setattr(CONTRACTS, "PAGES", source / "docs/getting-started/quick-start")
         scenarios = inventory()
         selected = select_cases(args.cases, scenarios)
-        if source:
-            build.prepare(ROOT, source, output, {SURFACES[name] for name in selected}, execute, report["build"])
+        surfaces = {SURFACES[name] for name in selected if applicable(name)}
+        if source and surfaces:
+            build.prepare(ROOT, source, output, surfaces, execute, report["build"])
         report.update(
             platform=host_platform(),
             cases=selected,
@@ -386,6 +400,12 @@ def main() -> int:
         if system_plugins.is_file():
             # Operator policy still applies to real assets. Record its identity, not its contents.
             report["system_plugin_config"] = {"path": str(system_plugins), "sha256": sha256(system_plugins)}
+        if not surfaces:
+            report["results"] = [
+                openshell.run(scenarios[name], args.version, None, output / name, CONTRACTS) for name in selected
+            ]
+            report["status"] = "skipped"
+            return 0
         assets = Assets(args.version, output / "downloads", args.asset_location, args.repository, args.run_id)
         if source:
             assets.source["build"] = report["build"]
@@ -394,7 +414,6 @@ def main() -> int:
             if source
             else (assets.override(json.loads(args.overrides.read_text())) if args.overrides else "")
         )
-        surfaces = {SURFACES[name] for name in selected}
         resolved = {}
         if "python" in surfaces:
             resolved["python"] = assets.python()
@@ -409,7 +428,10 @@ def main() -> int:
             result = run_case(name, scenarios[name], assets, resolved, output / name, args.hermes_ref)
             report["results"].append(result)
             print(f"{name}: {result['status']}" + (" — " + result["error"] if "error" in result else ""), flush=True)
-        report["status"] = "passed" if all(result["status"] == "passed" for result in report["results"]) else "failed"
+        statuses = {result["status"] for result in report["results"]}
+        report["status"] = (
+            "failed" if statuses - {"passed", "skipped"} else "passed" if "passed" in statuses else "skipped"
+        )
     except KeyboardInterrupt as error:
         report["error"] = str(error) or "Quick Start run interrupted"
         print(report["error"], file=sys.stderr)
@@ -427,7 +449,7 @@ def main() -> int:
             )
         write_json(output / "results.json", report)
         print(f"Results: {output / 'results.json'}", flush=True)
-    return 0 if report["status"] == "passed" else 1
+    return 0 if report["status"] in {"passed", "skipped"} else 1
 
 
 def interrupted(_signal: int, _frame: Any) -> None:
