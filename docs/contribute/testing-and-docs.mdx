@@ -108,6 +108,16 @@ LangGraph. Use comma-separated IDs for a focused run, such as
 `all` fails before execution if any discovered guide lacks one. Select supported
 cases explicitly to run a subset.
 
+`--cases openshell` runs both the Codex and Claude Code alternatives on a Linux
+Docker host. Install OpenSSL and the pinned OpenShell tools with
+`python scripts/quickstarts/openshell_tools.py --directory /tmp/openshell-bin`,
+then add that directory to `PATH`. Leave port 6006 free for the disposable Phoenix
+server. The adapter starts a private OpenShell gateway and Phoenix, checks allowed
+and denied model calls against a TLS fixture, and verifies receipt correlation
+with OpenShell security records and Phoenix spans. It uses synthetic credentials
+and removes its sandboxes, image, and services. macOS and Windows report this case
+as skipped; an OpenShell-only workflow dispatch runs only on Linux.
+
 Choose one asset source:
 
 | Input | Behavior |
@@ -158,6 +168,7 @@ same group locally after installing the dev dependencies:
 
 ```bash
 uv run --no-sync python -m unittest \
+  scripts.tests.test_quickstart_openshell \
   scripts.tests.test_quickstart_execution \
   scripts.tests.test_quickstart_programs \
   scripts.tests.test_quickstart_reruns
