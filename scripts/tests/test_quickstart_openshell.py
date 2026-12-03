@@ -95,6 +95,28 @@ class OpenShellExecutionTests(unittest.TestCase):
                 openshell_tools.install(directory)
             self.assertFalse((directory / "openshell").exists())
 
+    def test_occupied_phoenix_port_preserves_existing_services_and_scopes_docker_cleanup(self):
+        scenario = RUNNER.inventory()["openshell"]
+        with tempfile.TemporaryDirectory() as temporary:
+            with (
+                patch.object(openshell, "host_platform", return_value="linux-amd64"),
+                patch.object(openshell.shutil, "which", return_value="/usr/bin/fixture"),
+                patch.object(openshell.socket, "socket") as connection,
+                patch.object(openshell.subprocess, "check_output", return_value="owned-a owned-b") as inventory,
+                patch.object(openshell.subprocess, "run") as command,
+                patch.object(openshell.Services, "start") as start,
+            ):
+                connection.return_value.__enter__.return_value.bind.side_effect = OSError("Phoenix port occupied")
+                result = openshell.run(scenario, "1.0.0", Path("candidate"), Path(temporary) / "case", RUNNER.CONTRACTS)
+                start.assert_not_called()
+                arguments = inventory.call_args.args[0]
+                self.assertEqual(arguments[:4], ["docker", "ps", "-aq", "--filter"])
+                self.assertTrue(arguments[4].startswith("label=openshell.ai/sandbox-namespace=relay-qs-"))
+                command.assert_called_once()
+                self.assertEqual(command.call_args.args[0], ["docker", "rm", "-f", "owned-a", "owned-b"])
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("Phoenix port occupied", result["error"])
+
     @unittest.skipUnless(shutil.which("openssl"), "OpenSSL required for the TLS protocol fixture")
     def test_fixture_requires_substituted_credentials_and_does_not_fabricate_receipts(self):
         with tempfile.TemporaryDirectory() as temporary:

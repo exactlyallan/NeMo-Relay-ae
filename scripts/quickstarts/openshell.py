@@ -342,6 +342,8 @@ def run(scenario: dict[str, Any], version: str, cli: Path | None, folder: Path, 
                     f"disable_tls = true\ndriver_dir = {json.dumps(str(Path(driver).parent))}",
                 )
                 config += f"\n[openshell.supervisor.network]\nadditional_ca_bundle = {json.dumps(str(cert))}\n"
+                # A loopback-only, disposable control plane with synthetic credentials.
+                config += "\n[openshell.gateway.auth]\nallow_unauthenticated_users = true\n"
                 config += (
                     f'\n[openshell.drivers.docker]\nsandbox_label = "{namespace}"\nsupervisor_network_mode = "host"\n'
                 )
@@ -530,7 +532,7 @@ def run(scenario: dict[str, Any], version: str, cli: Path | None, folder: Path, 
             try:
                 # No global prune or host-service changes: remove only this run's labels/tag.
                 ids = subprocess.check_output(
-                    ["docker", "ps", "-aq", "--filter", f"label=openshell.sandbox_namespace={namespace}"],
+                    ["docker", "ps", "-aq", "--filter", f"label=openshell.ai/sandbox-namespace={namespace}"],
                     env=environment,
                     text=True,
                     timeout=30,
