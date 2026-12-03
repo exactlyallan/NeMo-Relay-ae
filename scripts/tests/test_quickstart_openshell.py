@@ -163,6 +163,12 @@ class OpenShellExecutionTests(unittest.TestCase):
                     with urllib.request.urlopen(request, context=context, timeout=5) as response:
                         self.assertIn(openshell.MARKER, response.read().decode())
                         self.assertNotIn("x-openshell-request-id", response.headers)
+                    request = urllib.request.Request(
+                        fixture.url + path, json.dumps({"model": "fixture", "stream": False}).encode(), headers
+                    )
+                    with urllib.request.urlopen(request, context=context, timeout=5) as response:
+                        self.assertEqual(response.headers["Content-Type"], "application/json")
+                        self.assertIn(openshell.MARKER, json.dumps(json.load(response)))
                 request = urllib.request.Request(
                     fixture.url + "/v1/responses", b"{}", {"Authorization": "Bearer opaque-placeholder"}
                 )

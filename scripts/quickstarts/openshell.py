@@ -123,9 +123,22 @@ class ModelFixture:
                         return
                     if route == "/v1/responses":
                         events = PROTOCOL.response_events(request)
+                        if not request.get("stream"):
+                            payload = json.dumps(events[-1]["response"]).replace('"pong"', json.dumps(MARKER))
+                            self.send(200, payload.encode())
+                            return
                         payload = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
                     elif route == "/v1/messages":
                         events = PROTOCOL.anthropic_events(request)
+                        if not request.get("stream"):
+                            message = {
+                                **events[0][1]["message"],
+                                "content": [{"type": "text", "text": MARKER}],
+                                "stop_reason": "end_turn",
+                                "usage": {"input_tokens": 1, "output_tokens": 1},
+                            }
+                            self.send(200, json.dumps(message).encode())
+                            return
                         payload = "".join(f"event: {name}\ndata: {json.dumps(e)}\n\n" for name, e in events)
                     else:
                         raise ValueError(f"Unexpected fixture route: {route}")
@@ -245,7 +258,8 @@ def run(scenario: dict[str, Any], version: str, cli: Path | None, folder: Path, 
             XDG_DATA_HOME=str(work / ".data"),
             XDG_STATE_HOME=str(work / ".state"),
             XDG_RUNTIME_DIR=str(work / ".run"),
-            OPENSHELL_GATEWAY=namespace,
+            OPENSHELL_GATEWAY="openshell",
+            OPENSHELL_LOCAL_TLS_DIR=str(work / "gateway-tls"),
             OPENAI_API_KEY=KEY,
             ANTHROPIC_API_KEY=KEY,
             UV_PYTHON=sys.executable,
@@ -255,6 +269,7 @@ def run(scenario: dict[str, Any], version: str, cli: Path | None, folder: Path, 
         (work / ".run").mkdir(mode=0o700)
 
         def execute(label: str, content: str, cwd: Path = work, timeout: int = 180, output: Path = folder) -> None:
+            print(f"OpenShell [{output.name}]: {label}", flush=True)
             shell.execute(
                 content, cwd, environment, output / f"{label}.stdout.log", output / f"{label}.stderr.log", timeout
             )
@@ -270,6 +285,12 @@ def run(scenario: dict[str, Any], version: str, cli: Path | None, folder: Path, 
                     "openshell"
                 ]:
                     raise ValueError("Installed OpenShell tools differ from the guide pin")
+            # Native bootstrap supplies both mTLS and launch-scoped JWT signing.
+            # PKI stays in the private work directory, outside uploaded artifacts.
+            execute(
+                "gateway-certificates",
+                shell.command("openshell-gateway", "generate-certs", "--output-dir", work / "gateway-tls"),
+            )
             tool_path = shutil.which("openshell", path=environment["PATH"])
             assert tool_path is not None
             tools = Path(tool_path)
@@ -338,12 +359,10 @@ def run(scenario: dict[str, Any], version: str, cli: Path | None, folder: Path, 
                 assert driver is not None
                 config = blocks["agent-trace-relay"]["content"].replace(
                     'compute_driver = "docker"',
-                    f'compute_driver = "docker"\nname = "{namespace}"\nbind_address = "127.0.0.1:{free_port()}"\n'
-                    f"disable_tls = true\ndriver_dir = {json.dumps(str(Path(driver).parent))}",
+                    f'compute_driver = "docker"\nname = "openshell"\nbind_address = "127.0.0.1:{free_port()}"\n'
+                    f"driver_dir = {json.dumps(str(Path(driver).parent))}",
                 )
                 config += f"\n[openshell.supervisor.network]\nadditional_ca_bundle = {json.dumps(str(cert))}\n"
-                # A loopback-only, disposable control plane with synthetic credentials.
-                config += "\n[openshell.gateway.auth]\nallow_unauthenticated_users = true\n"
                 config += (
                     f'\n[openshell.drivers.docker]\nsandbox_label = "{namespace}"\nsupervisor_network_mode = "host"\n'
                 )
@@ -360,7 +379,7 @@ def run(scenario: dict[str, Any], version: str, cli: Path | None, folder: Path, 
                 execute(
                     "gateway-register",
                     shell.command(
-                        "openshell", "gateway", "add", f"http://127.0.0.1:{port}", "--name", namespace, "--local"
+                        "openshell", "gateway", "add", f"https://127.0.0.1:{port}", "--name", "openshell", "--local"
                     ),
                 )
 
