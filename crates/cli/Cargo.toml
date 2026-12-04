@@ -50,6 +50,7 @@ chrono = { workspace = true, features = ["std"] }
 clap = { workspace = true, features = ["derive", "env"] }
 clap_complete.workspace = true
 console.workspace = true
+crossterm.workspace = true
 dialoguer = { workspace = true, features = ["password"] }
 dotenvy.workspace = true
 flate2.workspace = true
@@ -65,6 +66,7 @@ jsonschema.workspace = true
 listeners.workspace = true
 log = { workspace = true, features = ["kv"] }
 percent-encoding.workspace = true
+ratatui.workspace = true
 rcgen.workspace = true
 regex.workspace = true
 reqwest = { workspace = true, features = ["charset", "http2", "json", "rustls", "stream"] }

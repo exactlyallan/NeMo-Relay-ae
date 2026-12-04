@@ -106,7 +106,10 @@ async fn inspector_rejects_large_queries_before_attempting_transport() {
     let command = Inspector::try_parse_from(["inspect", "--query", &query])
         .unwrap()
         .command;
-    assert!(matches!(inspect(command).await, Err(CliError::Config(_))));
+    assert!(matches!(
+        inspect(command, Default::default()).await,
+        Err(CliError::Config(_))
+    ));
 }
 
 #[tokio::test]
@@ -123,12 +126,36 @@ async fn inspector_reports_unavailable_for_gateway_and_daemon_worker_transport()
         ],
     ] {
         let command = Inspector::try_parse_from(args).unwrap().command;
-        let error = inspect(command).await.unwrap_err();
+        let error = inspect(command, Default::default()).await.unwrap_err();
         assert!(
             error
                 .to_string()
                 .contains("invalid shared gateway loopback URL")
         );
+    }
+}
+
+#[test]
+fn viewer_can_select_a_worker_but_conflicts_with_json_selectors() {
+    let worker = uuid::Uuid::nil().to_string();
+    assert!(
+        Inspector::try_parse_from([
+            "inspect",
+            "--viewer",
+            "--daemon-url",
+            "http://127.0.0.1:47632",
+            "--worker",
+            &worker,
+        ])
+        .is_ok()
+    );
+    for selector in [
+        vec!["--memory"],
+        vec!["--capabilities"],
+        vec!["--query", "{}"],
+    ] {
+        let args = ["inspect", "--viewer"].into_iter().chain(selector);
+        assert!(Inspector::try_parse_from(args).is_err());
     }
 }
 

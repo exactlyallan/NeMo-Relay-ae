@@ -3,10 +3,21 @@
 
 # Relay Visualizer — native Ratatui design mockup
 
-This is the latest design exploration. The live PoC is implemented separately in
-`crates/cli/src/visualizer` and launched with `nemo-relay diagnostics --viewer`.
-Its layout, available data, and controls have not yet been updated to match this
-fixture. This crate is deliberately outside the Relay Cargo workspace.
+This standalone Ratatui fixture uses the same renderer as `nemo-relay
+diagnostics --viewer`. It supplies illustrative data for Overview,
+Observability Plugin, and Hardware Plugin. See the [design rulebook](DESIGN.md)
+for the shared UI and how to add a plugin page.
+
+For a live view, build the CLI with `just --set package_profile dev build-cli`
+from the repository root, then attach it to an existing local listener:
+
+```bash
+./target/debug/nemo-relay diagnostics --viewer --gateway-url http://127.0.0.1:4040
+```
+
+The live viewer shows authorized diagnostic occurrences, public worker status,
+and available resource memory. The fixture includes proposed telemetry such as
+LLM usage and CPU metrics for layout exploration.
 
 ![Overview](frames-v3/overview-120x32.png)
 
@@ -26,38 +37,30 @@ minimum: 80 × 24. Narrower supported layouts stack panels and scroll vertically
 - d: toggle source details. All pages share the refresh cadence.
 - q / Escape / Ctrl+C: exit and restore the terminal.
 
-This is a standalone mockup, with no Relay connection, Doctor invocation,
-network requests, or configuration changes. It does not replace the existing PoC.
+The header shows the fixture Relay version and instance UUID. The current UTC
+clock sits beside the timer below the tabs.
+The timer spans six automatic refreshes. Stacked squares mark elapsed time,
+green squares mark scheduled polls, and the strip clears at the end of the
+sweep. Pausing, changing the cadence, or refreshing manually clears the strip.
+Each panel also shows its sample age and progress toward the next viewer poll.
+Hardware samples follow their own source cadence, and Doctor refreshes manually.
+The mockup performs no local probes or network calls.
 
-All layouts, calibrated LED meters, one-row percentage gauges, and tabs render through Ratatui 0.30.2. Text uses the
-terminal's single cell size. Screenshots come from actual TestBackend cell buffers,
-with the same fixed font size for every glyph; they are not browser UI layouts.
+Each composition grid uses larger square points across about a third of its
+panel. The point count adapts to the terminal width. The adjacent legend shows
+the percentage and absolute value for each category, including categories too
+small to fill a point.
+Call and token shares use observed completions and reported usage, respectively.
+Separate usage and pricing coverage grids show the share of LLM calls with
+reported usage or available pricing.
+Overview shows passed and skipped Doctor checks as a grid alongside textual
+connection and diagnostic status. Hardware has a separate process coverage grid.
+Its resource grids use reported capacity or the combined rate in the sampled pair.
 
-Data assumptions: observability totals are derived from captured lifecycle events;
-usage and pricing coverage are partial. Hardware measures a Linux process tree
-with an owned cgroup, with host/network scope labelled separately. GPU data is
-unavailable in this fixture. Comparisons are categorical or current capacity,
-not time histories. The live PoC does not yet expose these complete plugin pages; they would need
-read adapters for the corresponding telemetry sources.
+The live PoC replaces the displayed snapshot at each refresh. Diagnostic
+snapshots can contain cumulative counters and a bounded page of recent events.
+The mockup uses composition and capacity charts for this snapshot model.
 
-Export current native buffers with `./run.sh --export frames-v3`. To rasterize on this Mac:
-`uv run --no-project --with pillow python render_frames.py frames-v3`.
-
-The header identifies the selected local managed daemon. The Overview has equal-sized
-Connection, Sessions, and Worker cards, followed by Doctor setup checks on the
-left and Diagnostics runtime findings on the right. Narrow terminals stack the
-lower cards in that order. The full-colour navigation strip controls page content.
-
-Doctor runs once at startup in this proposed flow; the screen uses a fixture
-result and invokes no probes. Runtime refreshes keep a separate timestamp. Diagnostic recording is a
-target-side setting: opening or refreshing the viewer never enables it. This
-fixture assumes recording is already enabled. Runtime polling reads current
-snapshots, without charts of historical data. Hardware source sampling stays
-independent of the viewer refresh rate.
-
-This mock uses the terminal's uniform font size. Muted styling supplies the
-small-print hierarchy; Ratatui does not set a smaller font for helper text. The other pages are labelled Observability Plugin
-and Hardware Plugin. Count/token meters use visible linear axes and exact
-readouts: 0–50 calls and 0–10k tokens. Horizontal meters also show units and a
-labelled ruler. These are display ranges rather than device limits. Only
-percentage gauges compare against a known capacity or coverage denominator.
+Screenshots come from Ratatui's TestBackend. Export the current cell buffers
+with `./run.sh --export /path/to/frames` and render the PNGs on macOS with
+`uv run --no-project --with pillow python render_frames.py /path/to/frames`.

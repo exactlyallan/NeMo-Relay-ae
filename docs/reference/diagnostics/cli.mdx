@@ -81,6 +81,40 @@ started with `--diagnostics-final`. Capture any required evidence with
    does not reconfigure that owner. Use the same local account with access to
    the gateway's private credentials.
 
+### Relay Visualizer
+
+Open the read-only terminal viewer for an existing local Relay listener:
+
+```bash
+nemo-relay diagnostics --viewer --gateway-url http://127.0.0.1:4040
+nemo-relay diagnostics --viewer --daemon-url http://127.0.0.1:47632
+```
+
+Add `--worker UUID` to the daemon command to view one worker's reported status
+and cached diagnostics. The viewer uses the same pinned TLS and operator
+authorization as JSON inspection. Public health and worker status can appear
+even when diagnostic access is unavailable. The viewer leaves the listener's
+startup, collection, and retention settings under the owner's control.
+
+- **Overview** shows listener health, reported worker sessions and activity,
+  diagnostic findings, and the local offline Doctor result. Worker request
+  counts cover worker traffic. Pass-through requests bypass those counters.
+- **Observability Plugin** shows source lifetime diagnostic outcomes and
+  retention coverage. Model and tool totals, tokens, prices, latency, and
+  exporter delivery require a separate telemetry source.
+- **Hardware Plugin** shows memory and process coverage when the resource
+  memory projection is available. The daemon's cached worker snapshot does
+  not carry that projection.
+
+Use **Tab** to change tabs, the arrow keys to scroll, **r** to refresh, and
+**Space** to cycle the 1, 5, and 20 second polling intervals and paused mode.
+Press **s** to run offline Doctor for the local account, **d** for source details,
+and **q** to exit. Refreshes replace the current sample. Status, diagnostic,
+and resource sample ages can differ.
+
+Viewer mode requires an interactive terminal. Use JSON inspection for
+`--query`, `--capabilities`, and `--memory`.
+
 ### Apply Settings to an Existing Gateway
 
 Diagnostic settings are selected at startup. To change a persistent gateway:

@@ -34,6 +34,7 @@ mod server;
 mod sessions;
 mod shell_advice;
 mod upstream_auth;
+mod visualizer;
 
 #[cfg(test)]
 #[path = "../tests/coverage/shared/hook_assertions.rs"]
