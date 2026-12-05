@@ -5,10 +5,14 @@
 mod session;
 mod widgets;
 
-pub(crate) use session::{Action, Clock, Session};
+#[cfg(test)]
+#[path = "../../../tests/coverage/visualizer/layout_tests.rs"]
+mod tests;
+
+pub(crate) use session::{Action, Clock, DOCTOR_KEY, Session};
 pub(crate) use widgets::{
-    AMBER, CHART_HEIGHT, CYAN, Category, EDGE, FG, Freshness, MINT, SOFT, VIOLET, bold, muted,
-    plain, shortcut, span,
+    AMBER, CHART_HEIGHT, CYAN, Category, EDGE, FG, Freshness, MINT, SOFT, VIOLET, bold,
+    format_elapsed, muted, plain, shortcut, span,
 };
 
 use ratatui::{
@@ -17,16 +21,19 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Style},
     text::Line,
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::{Block, BorderType, Borders, Paragraph, Widget},
 };
 use session::POLLS_PER_SWEEP;
-use widgets::{BG, NV_GREEN, at, composition, panel, para};
+use widgets::{
+    BG, NV_GREEN, PANEL_PADDING, TIMER_ELAPSED, TIMER_PENDING, at, composition, panel, para,
+};
 
 const INACTIVE_TAB: Color = Color::Rgb(56, 86, 7);
 const ELAPSED_TICK: Color = Color::Rgb(92, 112, 93);
-const SINGLE_TICK: &str = "⠄";
-const STACKED_TICK: &str = "⠆";
-const DETAILS_HEIGHT: u16 = 4;
+const TWO_COLUMN_MIN: u16 = 100;
+// A 120-column terminal's chart column, used for readable stacked charts.
+const STACKED_CHART_WIDTH: u16 = 59;
+const DETAILS_HEIGHT: u16 = 4 + 2 * PANEL_PADDING;
 
 pub(crate) struct Dashboard {
     pub(crate) identity: String,
@@ -49,8 +56,8 @@ impl Page {
         }
     }
 
-    pub(crate) fn with_details(mut self, sample: Freshness, lines: Vec<Line<'static>>) -> Self {
-        self.details = Some(Panel::text("SOURCE DETAILS", sample, lines));
+    pub(crate) fn with_details(mut self, lines: Vec<Line<'static>>) -> Self {
+        self.details = Some(Panel::text("SOURCE DETAILS", Freshness::Static, lines));
         self
     }
 }
@@ -58,28 +65,50 @@ impl Page {
 pub(crate) struct PanelRow {
     height: u16,
     left: Panel,
-    right: Option<Panel>,
+    layout: RowLayout,
+}
+
+enum RowLayout {
+    Full,
+    Columns(Option<Panel>),
 }
 
 impl PanelRow {
     pub(crate) fn single(height: u16, panel: Panel) -> Self {
+        let layout = if panel.is_chart() {
+            RowLayout::Columns(None)
+        } else {
+            RowLayout::Full
+        };
         Self {
-            height,
+            height: height + 2 * PANEL_PADDING,
             left: panel,
-            right: None,
+            layout,
         }
     }
 
     pub(crate) fn pair(height: u16, left: Panel, right: Panel) -> Self {
         Self {
-            height,
+            height: height + 2 * PANEL_PADDING,
             left,
-            right: Some(right),
+            layout: RowLayout::Columns(Some(right)),
         }
     }
 
+    pub(crate) fn columns(height: u16, panels: Vec<Panel>) -> Vec<Self> {
+        let mut panels = panels.into_iter();
+        std::iter::from_fn(|| {
+            Some(Self {
+                height: height + 2 * PANEL_PADDING,
+                left: panels.next()?,
+                layout: RowLayout::Columns(panels.next()),
+            })
+        })
+        .collect()
+    }
+
     fn height(&self, wide: bool) -> u16 {
-        if self.right.is_some() && !wide {
+        if matches!(self.layout, RowLayout::Columns(Some(_))) && !wide {
             2 * self.height + 1
         } else {
             self.height
@@ -88,19 +117,22 @@ impl PanelRow {
 
     fn draw(&self, width: u16, y: u16, wide: bool, progress: Option<f64>, buf: &mut Buffer) {
         let area = Rect::new(0, y, width, self.height);
-        match &self.right {
-            Some(right) if wide => {
-                let [left_area, right_area] = Layout::horizontal([Constraint::Ratio(1, 2); 2])
-                    .spacing(1)
-                    .areas(area);
-                self.left.draw(left_area, progress, buf);
-                right.draw(right_area, progress, buf);
+        match &self.layout {
+            RowLayout::Full => self.left.draw(area, progress, buf),
+            RowLayout::Columns(right) if wide => {
+                let column = width.saturating_sub(1) / 2;
+                self.left
+                    .draw(Rect::new(0, y, column, self.height), progress, buf);
+                if let Some(right) = right {
+                    right.draw(Rect::new(column + 1, y, column, self.height), progress, buf);
+                }
             }
-            Some(right) => {
-                self.left.draw(area, progress, buf);
-                right.draw(at(area, self.height + 1, self.height), progress, buf);
+            RowLayout::Columns(right) => {
+                self.left.draw_stacked(area, progress, buf);
+                if let Some(right) = right {
+                    right.draw_stacked(at(area, self.height + 1, self.height), progress, buf);
+                }
             }
-            None => self.left.draw(area, progress, buf),
         }
     }
 }
@@ -111,7 +143,6 @@ enum Content {
         summary: String,
         unit: &'static str,
         categories: Vec<Category>,
-        notes: Vec<Line<'static>>,
     },
 }
 
@@ -148,17 +179,19 @@ impl Panel {
                 summary: summary.into(),
                 unit,
                 categories: categories.into(),
-                notes: Vec::new(),
             },
         }
     }
 
-    pub(crate) fn with_notes(mut self, lines: Vec<Line<'static>>) -> Self {
-        match &mut self.content {
-            Content::Text(existing) => existing.extend(lines),
-            Content::Chart { notes, .. } => notes.extend(lines),
+    fn is_chart(&self) -> bool {
+        matches!(self.content, Content::Chart { .. })
+    }
+
+    fn draw_stacked(&self, mut area: Rect, progress: Option<f64>, buf: &mut Buffer) {
+        if self.is_chart() {
+            area.width = area.width.min(STACKED_CHART_WIDTH);
         }
-        self
+        self.draw(area, progress, buf);
     }
 
     fn draw(&self, area: Rect, progress: Option<f64>, buf: &mut Buffer) {
@@ -169,11 +202,7 @@ impl Panel {
                 summary,
                 unit,
                 categories,
-                notes,
-            } => {
-                let remaining = composition(inner, buf, summary, unit, categories);
-                para(notes.clone(), remaining, buf);
-            }
+            } => composition(inner, buf, summary, unit, categories),
         }
     }
 }
@@ -229,13 +258,20 @@ fn draw_timer(frame: &mut Frame<'_>, area: Rect, now: Clock, progress: Option<f6
     let boundaries = (1..=POLLS_PER_SWEEP).map(|poll| poll * width / POLLS_PER_SWEEP - 1);
     let ticks = (0..width)
         .map(|column| {
-            if column < elapsed {
-                span(STACKED_TICK, ELAPSED_TICK)
-            } else if elapsed > 0 && boundaries.clone().any(|boundary| boundary == column) {
-                span(SINGLE_TICK, NV_GREEN)
+            let reached = column < elapsed;
+            let mark = if reached {
+                TIMER_ELAPSED
             } else {
-                span(SINGLE_TICK, EDGE)
-            }
+                TIMER_PENDING
+            };
+            let color = if elapsed > 0 && boundaries.clone().any(|boundary| boundary == column) {
+                NV_GREEN
+            } else if reached {
+                ELAPSED_TICK
+            } else {
+                EDGE
+            };
+            span(mark, color)
         })
         .collect::<Vec<_>>();
     frame.render_widget(Paragraph::new(Line::from(ticks)), strip);
@@ -289,20 +325,22 @@ pub(crate) fn draw(
         frame.render_widget(Paragraph::new(muted(format!(" {target}"))), at(area, 2, 1));
     }
 
-    let rate = format!("interval [{}]", session.rate_label());
+    let rate = format!("interval·{}", session.rate_label());
     let shortcuts = [
-        (" Tab", "tabs"),
+        ("tab", "tabs"),
         ("↑↓", "scroll"),
         ("r", "refresh"),
-        ("Space", rate.as_str()),
-        ("d", "details"),
+        ("space", rate.as_str()),
         ("q", "quit"),
     ];
     frame.render_widget(
         Paragraph::new(Line::from(
-            shortcuts
-                .into_iter()
-                .flat_map(|(key, action)| shortcut(key, action))
+            std::iter::once(span(" ", SOFT))
+                .chain(
+                    shortcuts
+                        .into_iter()
+                        .flat_map(|(key, action)| shortcut(key, action)),
+                )
                 .collect::<Vec<_>>(),
         )),
         at(area, shortcuts_y, 1),
@@ -325,20 +363,21 @@ pub(crate) fn draw(
     let viewport_top = content_rule_y + 3;
     let viewport = at(area, viewport_top, area.height - viewport_top);
     session.viewport = viewport.height;
-    let wide = viewport.width >= 100;
+    let wide = viewport.width >= TWO_COLUMN_MIN;
     let content_height = page
         .rows
         .iter()
         .map(|row| row.height(wide) + 1)
         .sum::<u16>()
         .saturating_sub(1);
-    let details = page.details.as_ref().filter(|_| session.details);
+    let details = page.details.as_ref();
     let total = content_height
         + if details.is_some() {
             1 + DETAILS_HEIGHT
         } else {
             0
-        };
+        }
+        + 2;
     session.scroll = session.scroll.min(total.saturating_sub(viewport.height));
 
     let mut board = Buffer::empty(Rect::new(0, 0, viewport.width, total));
@@ -356,6 +395,15 @@ pub(crate) fn draw(
             &mut board,
         );
     }
+    let end = total - 1;
+    board.set_string(0, end, " EOF ", Style::default().fg(SOFT));
+    Block::new()
+        .borders(Borders::TOP)
+        .border_style(Style::default().fg(EDGE))
+        .render(
+            Rect::new(5, end, viewport.width.saturating_sub(5), 1),
+            &mut board,
+        );
     for y in 0..viewport.height.min(total - session.scroll) {
         for x in 0..viewport.width {
             frame.buffer_mut()[(x, viewport.y + y)] = board[(x, y + session.scroll)].clone();

@@ -11,7 +11,10 @@ use super::{
     status::RuntimeStatus,
     ui::{AMBER, Dashboard, Freshness, Panel, bold, muted},
 };
-use crate::doctor::{DoctorReport, Status};
+use crate::{
+    diagnostic_activity::Activity,
+    doctor::{DoctorReport, Status},
+};
 use nemo_relay_types::diagnostics::{DiagnosticCount, DiagnosticMemoryPage};
 use ratatui::text::Line;
 use std::time::{Duration, Instant};
@@ -29,7 +32,10 @@ impl<T> Read<T> {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub daemon: bool,
+    pub cached_worker: bool,
     pub status: Option<Read<RuntimeStatus>>,
+    pub activity: Option<Read<Activity>>,
     pub snapshot: Option<Read<SnapshotPage>>,
     pub memory: Option<Read<DiagnosticMemoryPage>>,
     pub doctor: Option<Read<DoctorSummary>>,

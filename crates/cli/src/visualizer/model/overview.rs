@@ -4,13 +4,13 @@
 //! Connection, worker activity, diagnostic status, and offline setup.
 use super::{
     super::ui::{
-        AMBER, Category, EDGE, Freshness, MINT, Page, Panel, PanelRow, VIOLET, bold, muted, plain,
-        shortcut,
+        AMBER, Category, DOCTOR_KEY, EDGE, Freshness, MINT, Page, Panel, PanelRow, VIOLET, bold,
+        format_elapsed, muted, plain, shortcut,
     },
     State, count, label, reason, unavailable,
 };
 use ratatui::text::Line;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 impl State {
     pub(super) fn overview(&self, now: Instant) -> Page {
@@ -32,6 +32,7 @@ impl State {
                     vec![
                         Line::from(bold("● Relay reachable", MINT)),
                         plain(format!("Mode · {mode}")),
+                        self.uptime_line(),
                     ],
                 );
                 let workers = match &status.workers {
@@ -57,7 +58,11 @@ impl State {
                     }
                     None => unavailable(
                         "WORKER / SESSIONS",
-                        sample,
+                        if self.daemon {
+                            sample
+                        } else {
+                            Freshness::Static
+                        },
                         status
                             .worker_error
                             .unwrap_or("Gateway health does not report worker state"),
@@ -73,8 +78,16 @@ impl State {
                 ),
                 unavailable(
                     "WORKER / SESSIONS",
-                    Freshness::Poll(None),
-                    "Waiting for a supported worker status response",
+                    if self.daemon {
+                        Freshness::Poll(None)
+                    } else {
+                        Freshness::Static
+                    },
+                    if self.daemon {
+                        "Waiting for a supported worker status response"
+                    } else {
+                        "Gateway health does not report worker state"
+                    },
                 ),
             ),
         };
@@ -121,26 +134,47 @@ impl State {
                 PanelRow::pair(9, self.setup(now), findings),
             ],
         )
-        .with_details(
-            sample,
-            vec![
-                plain("Status reports listener and worker conditions at read time."),
-                muted("Diagnostic counts describe retained source lifetime accounting."),
-            ],
+        .with_details(vec![
+            plain("Status reports listener and worker conditions at read time."),
+            muted("Diagnostic counts describe retained source lifetime accounting."),
+        ])
+    }
+
+    fn uptime_line(&self) -> Line<'static> {
+        let title = if self.cached_worker {
+            "Worker uptime at sample"
+        } else {
+            "Uptime"
+        };
+        let snapshot = self
+            .snapshot
+            .as_ref()
+            .and_then(|read| read.result.as_ref().ok());
+        snapshot.map_or_else(
+            || muted(format!("{title} · unavailable")),
+            |page| {
+                let elapsed = Duration::from_millis(page.snapshot.lifetime.elapsed_millis.get());
+                plain(format!("{title} · {}", format_elapsed(elapsed)))
+            },
         )
     }
 
     fn setup(&self, now: Instant) -> Panel {
-        let action = Line::from(Vec::from(shortcut("s", "check local setup")));
+        let sample = self
+            .doctor
+            .as_ref()
+            .map_or(Freshness::Static, |read| Freshness::Manual {
+                key: DOCTOR_KEY,
+                age: read.age(now),
+            });
         if self.checking_setup {
             return Panel::text(
                 "DOCTOR / SETUP",
-                Freshness::Manual(None),
+                sample,
                 vec![plain("Running offline Doctor…")],
             );
         }
         if let Some(read) = &self.doctor {
-            let sample = Freshness::Manual(Some(read.age(now)));
             return match &read.result {
                 Ok(report) => {
                     let [pass, warn, fail, info] = report.counts;
@@ -156,15 +190,17 @@ impl State {
                             Category::count("Info", info, EDGE),
                         ],
                     )
-                    .with_notes(vec![action])
                 }
-                Err(error) => unavailable("DOCTOR / SETUP", sample, error).with_notes(vec![action]),
+                Err(error) => unavailable("DOCTOR / SETUP", sample, error),
             };
         }
         Panel::text(
             "DOCTOR / SETUP",
-            Freshness::Manual(None),
-            vec![plain("Local account · offline checks"), action],
+            sample,
+            vec![
+                plain("Local account · offline checks"),
+                Line::from(Vec::from(shortcut(DOCTOR_KEY, "run offline Doctor"))),
+            ],
         )
     }
 }

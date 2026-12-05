@@ -9,6 +9,7 @@ mod bootstrap;
 mod commands;
 mod configuration;
 mod daemon;
+mod diagnostic_activity;
 mod diagnostics_http;
 mod doctor;
 mod error;

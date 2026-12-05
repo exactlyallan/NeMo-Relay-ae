@@ -10,7 +10,8 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
-    diagnostics_http::PREFIX,
+    diagnostic_activity::Activity,
+    diagnostics_http::{ACTIVITY_PATH, PREFIX},
     gateway::client::{VerifiedHttpResponse, get_diagnostics},
 };
 
@@ -34,6 +35,15 @@ pub(super) struct WorkerCache {
 }
 
 impl Target {
+    pub(super) fn activity(&self) -> Result<Activity, String> {
+        if self.daemon {
+            return Err("Gateway activity is unavailable through daemon inspection".into());
+        }
+        let response = self.get(ACTIVITY_PATH)?;
+        serde_json::from_slice(&response.body)
+            .map_err(|_| "Unsupported or malformed activity page".into())
+    }
+
     pub(super) fn snapshot(&self) -> Result<SnapshotPage, String> {
         let path = self.worker.map_or_else(
             || PREFIX.to_owned(),

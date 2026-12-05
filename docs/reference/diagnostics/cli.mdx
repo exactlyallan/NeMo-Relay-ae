@@ -96,21 +96,28 @@ authorization as JSON inspection. Public health and worker status can appear
 even when diagnostic access is unavailable. The viewer leaves the listener's
 startup, collection, and retention settings under the owner's control.
 
-- **Overview** shows listener health, reported worker sessions and activity,
-  diagnostic findings, and the local offline Doctor result. Worker request
-  counts cover worker traffic. Pass-through requests bypass those counters.
-- **Observability Plugin** shows source lifetime diagnostic outcomes and
-  retention coverage. Model and tool totals, tokens, prices, latency, and
-  exporter delivery require a separate telemetry source.
+- **Overview** shows listener health, uptime, reported worker sessions and
+  activity, diagnostic findings, and the local offline Doctor result. Uptime
+  comes from the diagnostic context lifetime in the latest snapshot. For a
+  cached worker, it reflects uptime at the cached sample. Worker request counts
+  cover worker traffic. Pass-through requests bypass those counters.
+- **Observability Plugin** shows gateway-lifetime model and tool scope ends,
+  reported token totals, usage coverage, and diagnostic outcomes. Activity
+  requires a gateway started with diagnostic collection, HTTP reads, and at
+  least one query slot. Request traffic or instrumented tool activity gives
+  the charts data. Daemon and cached worker inspection show diagnostic outcomes.
 - **Hardware Plugin** shows memory and process coverage when the resource
   memory projection is available. The daemon's cached worker snapshot does
   not carry that projection.
 
 Use **Tab** to change tabs, the arrow keys to scroll, **r** to refresh, and
 **Space** to cycle the 1, 5, and 20 second polling intervals and paused mode.
-Press **s** to run offline Doctor for the local account, **d** for source details,
-and **q** to exit. Refreshes replace the current sample. Status, diagnostic,
-and resource sample ages can differ.
+Press **d** to run offline Doctor for the local account and **q** to exit.
+The Doctor panel shows the shortcut before the first run and in its header
+alongside the elapsed time after completion.
+Source details appear in the page where available. An **EOF** rule marks the
+end of each page. Refreshes replace the current sample. Status, activity,
+diagnostic, and resource sample ages can differ.
 
 Viewer mode requires an interactive terminal. Use JSON inspection for
 `--query`, `--capabilities`, and `--memory`.

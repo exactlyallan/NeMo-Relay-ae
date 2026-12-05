@@ -5,16 +5,19 @@
 use crate::{
     Fixture,
     ui::{
-        self, AMBER, CHART_HEIGHT, CYAN, Category, Dashboard, EDGE, FG, Freshness, MINT, Page,
-        Panel, PanelRow, SOFT, VIOLET, bold, muted, plain, shortcut, span,
+        self, AMBER, CHART_HEIGHT, CYAN, Category, DOCTOR_KEY, Dashboard, EDGE, FG, Freshness,
+        MINT, Page, Panel, PanelRow, SOFT, VIOLET, bold, format_elapsed, muted, plain, span,
     },
 };
 use ratatui::text::Line;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(super) fn dashboard(fixture: &Fixture, now: Instant) -> Dashboard {
     let runtime = Freshness::Poll(Some(now.saturating_duration_since(fixture.sampled_at)));
-    let doctor = Freshness::Manual(Some(now.saturating_duration_since(fixture.setup_at)));
+    let doctor = Freshness::Manual {
+        key: DOCTOR_KEY,
+        age: now.saturating_duration_since(fixture.setup_at),
+    };
     let hardware_sample = Freshness::Poll(Some(fixture.hardware_age(now)));
     Dashboard {
         identity: "Relay v0.11.0 · ID 019b76a9-6c40-7342-9df2-1c5fd3ab84c0".into(),
@@ -34,9 +37,14 @@ fn overview(fixture: &Fixture, now: Instant, runtime: Freshness, doctor: Freshne
         runtime,
         vec![
             Line::from(bold("● Connected", MINT)),
-            plain("1 worker"),
             plain(format!(
-                "{requests} request{} in flight",
+                "Uptime · {}",
+                format_elapsed(
+                    Duration::from_secs(1_052) + now.saturating_duration_since(fixture.started)
+                )
+            )),
+            plain(format!(
+                "1 worker · {requests} request{} in flight",
                 if requests == 1 { "" } else { "s" }
             )),
         ],
@@ -59,12 +67,7 @@ fn overview(fixture: &Fixture, now: Instant, runtime: Freshness, doctor: Freshne
             Category::count("Passed", 3, MINT),
             Category::count("Skipped", 1, EDGE),
         ],
-    )
-    .with_notes(vec![
-        muted("Config · integration · plugins"),
-        muted("Network probes (offline)"),
-        Line::from(Vec::from(shortcut("s", "recheck setup"))),
-    ]);
+    );
     let cache_age = (3 + fixture.sampled_at.duration_since(fixture.started).as_secs()) % 5;
     let cache_age = cache_age as f64
         + 0.2
@@ -88,13 +91,10 @@ fn overview(fixture: &Fixture, now: Instant, runtime: Freshness, doctor: Freshne
             PanelRow::pair(9, setup, findings),
         ],
     )
-    .with_details(
-        runtime,
-        vec![
-            plain("cli.upstream.response_failed · timeout · 1 occurrence"),
-            muted("Selected managed daemon · fixture evidence"),
-        ],
-    )
+    .with_details(vec![
+        plain("cli.upstream.response_failed · timeout · 1 occurrence"),
+        muted("Selected managed daemon · fixture evidence"),
+    ])
 }
 
 fn observability(fixture: &Fixture, sample: Freshness) -> Page {
@@ -229,13 +229,10 @@ fn observability(fixture: &Fixture, sample: Freshness) -> Page {
             PanelRow::single(4, delivery),
         ],
     )
-    .with_details(
-        sample,
-        vec![
-            plain("Captured lifecycle events since 14:14 UTC"),
-            muted("Token shares cover reported usage. Pricing coverage is shown above."),
-        ],
-    )
+    .with_details(vec![
+        plain("Captured lifecycle events since 14:14 UTC"),
+        muted("Token shares cover reported usage. Pricing coverage is shown above."),
+    ])
 }
 
 fn hardware(sample: Freshness) -> Page {
@@ -322,18 +319,22 @@ fn hardware(sample: Freshness) -> Page {
     );
     Page::new(
         "HARDWARE PLUGIN",
-        vec![
-            PanelRow::pair(CHART_HEIGHT, process, coverage),
-            PanelRow::pair(CHART_HEIGHT, cpu, environment),
-            PanelRow::pair(CHART_HEIGHT, system, filesystem),
-            PanelRow::pair(CHART_HEIGHT, network, disk),
-        ],
+        PanelRow::columns(
+            CHART_HEIGHT,
+            vec![
+                process,
+                coverage,
+                cpu,
+                environment,
+                system,
+                filesystem,
+                network,
+                disk,
+            ],
+        ),
     )
-    .with_details(
-        sample,
-        vec![
-            ui::plain("Linux process tree · owned cgroup"),
-            muted("Network and memory are host-wide. Disk I/O is process-tree scoped."),
-        ],
-    )
+    .with_details(vec![
+        ui::plain("Linux process tree · owned cgroup"),
+        muted("Network and memory are host-wide. Disk I/O is process-tree scoped."),
+    ])
 }

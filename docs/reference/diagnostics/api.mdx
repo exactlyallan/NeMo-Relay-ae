@@ -334,6 +334,21 @@ in coverage. Activation warnings remain in plugin reports independently. Broader
 pipeline diagnostics integration, CPU attribution, and durable restart history
 are not supported.
 
+## Gateway Activity
+
+`GET /_nemo_relay/v1/diagnostics/activity` uses the same private diagnostic
+transport and operator credential as snapshot reads. It accepts no query
+parameters. A gateway with collection, HTTP reads, and at least one query
+slot enabled reports fixed counters for delivered LLM and tool scope ends
+over the current process lifetime. Scope ends can include failed calls.
+
+The response includes call totals, LLM calls with complete token usage,
+input tokens including cache, output tokens, and totals without a reliable
+input/output split. A complete report supplies both categories or an
+authoritative total. Gateway activity retains no event payloads. A read
+returns the current totals without starting collection. Daemon and cached
+worker routes provide their own diagnostic pages.
+
 ## Detailed Memory Inspection
 
 Use the same authorized reader to request a separate bounded memory page.

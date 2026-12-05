@@ -37,3 +37,14 @@ fn navigation_reaches_a_registered_page_beyond_the_original_three() {
     session.key(KeyCode::Char('4'), now, 4);
     assert_eq!(session.page, 3);
 }
+
+#[test]
+fn doctor_key_returns_to_the_overview() {
+    let now = Instant::now();
+    let mut session = Session::new(now);
+    session.key(KeyCode::Tab, now, 3);
+    assert_eq!(session.key(KeyCode::Char('s'), now, 3), Action::None);
+    assert_eq!(session.page, 1);
+    assert_eq!(session.key(KeyCode::Char('d'), now, 3), Action::Setup);
+    assert_eq!(session.page, 0);
+}

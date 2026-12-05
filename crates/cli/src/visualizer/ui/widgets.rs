@@ -7,9 +7,9 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Cell, Paragraph, Row, Table, Widget, Wrap},
+    widgets::{Block, Cell, Padding, Paragraph, Row, Table, Widget, Wrap},
 };
-use std::{cmp::Reverse, time::Duration};
+use std::{cmp::Reverse, fmt::Display, time::Duration};
 
 pub(crate) const BG: Color = Color::Rgb(0, 0, 0);
 pub(crate) const FG: Color = Color::Rgb(225, 231, 224);
@@ -21,7 +21,10 @@ pub(crate) const VIOLET: Color = Color::Rgb(151, 82, 246);
 pub(crate) const AMBER: Color = Color::Rgb(244, 160, 0);
 pub(crate) const MINT: Color = Color::Rgb(0, 201, 112);
 
-const PLOT_CELL: &str = "⠨";
+const DOT_PAIR: &str = "⠨";
+pub(super) const TIMER_ELAPSED: &str = ":";
+pub(super) const TIMER_PENDING: &str = ".";
+pub(super) const PANEL_PADDING: u16 = 1;
 pub(crate) const CHART_HEIGHT: u16 = 7;
 pub(crate) fn span(text: impl Into<String>, color: Color) -> Span<'static> {
     Span::styled(text.into(), Style::default().fg(color))
@@ -54,8 +57,20 @@ pub(super) fn at(area: Rect, y: u16, height: u16) -> Rect {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Freshness {
+    Static,
     Poll(Option<Duration>),
-    Manual(Option<Duration>),
+    Manual { key: char, age: Duration },
+}
+
+pub(crate) fn format_elapsed(elapsed: Duration) -> String {
+    let seconds = elapsed.as_secs();
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else if seconds < 3_600 {
+        format!("{}m {:02}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{}h {:02}m", seconds / 3_600, seconds / 60 % 60)
+    }
 }
 
 pub(super) fn panel(
@@ -65,43 +80,54 @@ pub(super) fn panel(
     area: Rect,
     buf: &mut Buffer,
 ) -> Rect {
-    let elapsed = match sample {
-        Freshness::Poll(age) | Freshness::Manual(age) => age,
-    };
-    let age = if let Some(seconds) = elapsed.map(|age| age.as_secs()) {
-        if seconds < 60 {
-            format!("{seconds}s ago")
-        } else if seconds < 3_600 {
-            format!("{}m {:02}s ago", seconds / 60, seconds % 60)
-        } else {
-            format!("{}h {:02}m ago", seconds / 3_600, seconds / 60 % 60)
+    let mut block = Block::bordered()
+        .border_style(Style::default().fg(EDGE))
+        .padding(Padding::uniform(PANEL_PADDING))
+        .title_top(Line::from(bold(format!(" {title} "), NV_GREEN)));
+    if let Some(status) = panel_status(title, sample, progress, area.width) {
+        block = block.title_top(status.right_aligned());
+    }
+    let inner = block.inner(area);
+    block.render(area, buf);
+    inner
+}
+
+fn panel_status(
+    title: &str,
+    sample: Freshness,
+    progress: Option<f64>,
+    width: u16,
+) -> Option<Line<'static>> {
+    let age = match sample {
+        Freshness::Static => return None,
+        Freshness::Manual { key, age } => {
+            return Some(Line::from(vec![
+                span(" ", SOFT),
+                keycap(key),
+                span(format!(" · manual {} ago ", format_elapsed(age)), SOFT),
+            ]));
         }
-    } else {
-        "—".to_owned()
+        Freshness::Poll(age) => age
+            .map(|age| format!("{} ago", format_elapsed(age)))
+            .unwrap_or_else(|| "—".into()),
     };
-    let room = (area.width as usize).saturating_sub(Line::from(title).width() + age.len() + 8);
+    let room = usize::from(width)
+        .saturating_sub(Line::from(title).width() + Line::from(age.as_str()).width() + 8);
     let mut status = vec![span(" ", SOFT)];
-    match (sample, progress) {
-        (Freshness::Poll(_), Some(progress)) if room > 0 => {
+    match progress {
+        Some(progress) if room > 0 => {
             let width = room.min(16);
             let filled = (width as f64 * progress).floor() as usize;
-            status.push(span(":".repeat(filled), NV_GREEN));
-            status.push(span(".".repeat(width - filled), EDGE));
+            status.push(span(TIMER_ELAPSED.repeat(filled), NV_GREEN));
+            status.push(span(TIMER_PENDING.repeat(width - filled), EDGE));
             status.push(span(" ", SOFT));
         }
-        (Freshness::Poll(_), None) if room >= 6 => status.push(span("paused ", SOFT)),
-        (Freshness::Manual(_), _) if room >= 6 => status.push(span("manual ", SOFT)),
+        None if room >= 6 => status.push(span("paused ", SOFT)),
         _ => {}
     }
     status.push(span(format!("{age} "), SOFT));
 
-    let block = Block::bordered()
-        .border_style(Style::default().fg(EDGE))
-        .title_top(Line::from(bold(format!(" {title} "), NV_GREEN)))
-        .title_top(Line::from(status).right_aligned());
-    let inner = block.inner(area);
-    block.render(area, buf);
-    inner
+    Some(Line::from(status))
 }
 
 pub(crate) struct Category {
@@ -173,7 +199,7 @@ pub(super) fn composition(
     summary: impl Into<String>,
     unit: &str,
     categories: &[Category],
-) -> Rect {
+) {
     let value_width = categories
         .iter()
         .map(|item| Line::from(item.value.as_str()).width())
@@ -193,13 +219,13 @@ pub(super) fn composition(
     let cells = usize::from(plot.width) * usize::from(plot.height);
     let total = categories.iter().map(|item| u128::from(item.weight)).sum();
     let dots: Vec<_> = if total == 0 {
-        vec![span(PLOT_CELL, EDGE); cells]
+        vec![span(DOT_PAIR, EDGE); cells]
     } else {
         // Each terminal cell holds a vertical pair of points in one color.
         categories
             .iter()
             .zip(apportion(categories, total, cells))
-            .flat_map(|(item, count)| std::iter::repeat_n(span(PLOT_CELL, item.color), count))
+            .flat_map(|(item, count)| std::iter::repeat_n(span(DOT_PAIR, item.color), count))
             .collect()
     };
     let dots = dots
@@ -208,11 +234,6 @@ pub(super) fn composition(
         .collect::<Vec<_>>();
     Paragraph::new(dots).render(plot, buf);
 
-    let summary = if total == 0 {
-        "No observations".into()
-    } else {
-        summary.into()
-    };
     Paragraph::new(Line::from(bold(summary, FG))).render(at(legend, 0, 1), buf);
     let rows = categories
         .iter()
@@ -245,13 +266,14 @@ pub(super) fn composition(
     )
     .column_spacing(1)
     .render(at(legend, 1, legend.height - 1), buf);
-
-    let used = (2 + categories.len() as u16).min(legend.height);
-    at(legend, used, legend.height - used)
 }
 
-pub(crate) fn shortcut(key: &str, action: &str) -> [Span<'static>; 2] {
-    [bold(key, NV_GREEN), span(format!(" {action}  "), SOFT)]
+pub(crate) fn shortcut(key: impl Display, action: &str) -> [Span<'static>; 2] {
+    [keycap(key), span(format!(" {action}  "), SOFT)]
+}
+
+fn keycap(key: impl Display) -> Span<'static> {
+    bold(format!("[{key}]"), NV_GREEN)
 }
 
 #[cfg(test)]

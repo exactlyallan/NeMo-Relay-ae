@@ -38,3 +38,15 @@ fn a_paired_panel_preserves_large_exact_values() {
     assert!(legend.contains("100.0%"));
     assert!(legend.contains(&u64::MAX.to_string()), "{legend}");
 }
+
+#[test]
+fn a_zero_total_keeps_its_summary_and_has_no_share() {
+    let area = Rect::new(0, 0, 47, 5);
+    let mut buffer = Buffer::empty(area);
+    let categories = [Category::count("Input", 0, CYAN)];
+    composition(area, &mut buffer, "Total tokens · 0", "Tokens", &categories);
+
+    let screen: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+    assert!(screen.contains("Total tokens · 0"));
+    assert!(screen.contains("—"));
+}

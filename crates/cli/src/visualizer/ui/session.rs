@@ -5,6 +5,7 @@ use crossterm::event::KeyCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) const POLLS_PER_SWEEP: usize = 6;
+pub(crate) const DOCTOR_KEY: char = 'd';
 const CADENCES: [Option<u64>; 4] = [Some(1), Some(5), Some(20), None];
 
 #[derive(Clone, Copy)]
@@ -46,7 +47,6 @@ pub(crate) enum Action {
 pub(crate) struct Session {
     pub(crate) page: usize,
     pub(crate) scroll: u16,
-    pub(crate) details: bool,
     cadence: usize,
     next_poll: Option<Instant>,
     completed_polls: usize,
@@ -58,7 +58,6 @@ impl Session {
         let mut session = Self {
             page: 0,
             scroll: 0,
-            details: false,
             cadence: 1,
             next_poll: None,
             completed_polls: 0,
@@ -104,7 +103,7 @@ impl Session {
                 self.schedule(now);
                 return Action::Refresh;
             }
-            KeyCode::Char('s') => {
+            KeyCode::Char(DOCTOR_KEY) => {
                 self.select(0);
                 return Action::Setup;
             }
@@ -118,7 +117,6 @@ impl Session {
             }
             KeyCode::Tab | KeyCode::Right => self.select((self.page + 1) % pages),
             KeyCode::BackTab | KeyCode::Left => self.select((self.page + pages - 1) % pages),
-            KeyCode::Char('d') => self.details = !self.details,
             KeyCode::Down | KeyCode::Char('j') => self.scroll = self.scroll.saturating_add(1),
             KeyCode::Up | KeyCode::Char('k') => self.scroll = self.scroll.saturating_sub(1),
             KeyCode::PageDown => self.scroll = self.scroll.saturating_add(self.viewport),

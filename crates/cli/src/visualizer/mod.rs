@@ -14,6 +14,7 @@ use self::{
     ui::{Action, Clock, Session},
 };
 use crate::{
+    diagnostic_activity::Activity,
     doctor::{DoctorProbeMode, collect_report},
     error::CliError,
     gateway::client::{loopback_authority, parse_loopback_url},
@@ -41,6 +42,7 @@ impl Drop for RestoreTerminal {
 
 enum Update {
     Status(Read<RuntimeStatus>),
+    Activity(Read<Activity>),
     Snapshot(Box<Read<SnapshotPage>>),
     Memory(Box<Read<DiagnosticMemoryPage>>),
 }
@@ -116,6 +118,17 @@ pub(crate) async fn run(
             .is_ok()
     })?;
     let mut diagnostics = Poller::start("relay-viz-diagnostics", sender, move |output| {
+        // Serialize private reads so a single viewer can use a one-slot read budget.
+        let result = target.activity();
+        if output
+            .blocking_send(Update::Activity(Read {
+                at: Instant::now(),
+                result,
+            }))
+            .is_err()
+        {
+            return false;
+        }
         let result = target.snapshot();
         if output
             .blocking_send(Update::Snapshot(Box::new(Read {
@@ -126,7 +139,6 @@ pub(crate) async fn run(
         {
             return false;
         }
-        // Serialize the two private reads so they do not compete for a one-slot read budget.
         let result = target.memory();
         output
             .blocking_send(Update::Memory(Box::new(Read {
@@ -136,7 +148,11 @@ pub(crate) async fn run(
             .is_ok()
     })?;
 
-    let mut state = State::default();
+    let mut state = State {
+        daemon,
+        cached_worker: worker.is_some(),
+        ..State::default()
+    };
     let mut session = Session::new(Instant::now());
     let mut doctor = JoinSet::new();
     let _restore = RestoreTerminal;
@@ -170,6 +186,7 @@ pub(crate) async fn run(
                     state.status = Some(read);
                 }
                 Update::Snapshot(read) => state.snapshot = Some(*read),
+                Update::Activity(read) => state.activity = Some(read),
                 Update::Memory(read) => {
                     diagnostics.busy = false;
                     state.memory = Some(*read);

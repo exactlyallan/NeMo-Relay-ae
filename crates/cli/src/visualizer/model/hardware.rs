@@ -17,6 +17,19 @@ use std::time::{Duration, Instant};
 
 impl State {
     pub(super) fn hardware(&self, now: Instant) -> Page {
+        if self.cached_worker {
+            return Page::new(
+                "HARDWARE PLUGIN",
+                vec![PanelRow::single(
+                    6,
+                    unavailable(
+                        "RESOURCE MEMORY",
+                        Freshness::Static,
+                        "The daemon's cached worker route does not expose resource memory",
+                    ),
+                )],
+            );
+        }
         let Some((read, page)) = self
             .memory
             .as_ref()
@@ -107,10 +120,10 @@ impl State {
                 capacity("HOST / SYSTEM MEMORY", freshness, m.system_used, m.system_total, CYAN),
                 capacity("ENVIRONMENT / MEMORY", freshness, m.environment_accounted, m.limit, MINT),
             ),
-            PanelRow::pair(6, process_memory, Panel::text("OTHER RESOURCES", Freshness::Poll(None), vec![
+            PanelRow::pair(6, process_memory, Panel::text("OTHER RESOURCES", Freshness::Static, vec![
                 muted("CPU, filesystem, I/O, network, and GPU totals are unavailable from this memory projection."),
             ])),
-        ]).with_details(freshness, vec![
+        ]).with_details(vec![
             plain(format!("Resource scope · {:?} · collector {}", sample.measurement_scope, sample.collector_instance_id)),
             muted("Displayed fields preserve the memory projection's scope and units."),
         ])

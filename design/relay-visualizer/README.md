@@ -15,9 +15,9 @@ from the repository root, then attach it to an existing local listener:
 ./target/debug/nemo-relay diagnostics --viewer --gateway-url http://127.0.0.1:4040
 ```
 
-The live viewer shows authorized diagnostic occurrences, public worker status,
-and available resource memory. The fixture includes proposed telemetry such as
-LLM usage and CPU metrics for layout exploration.
+The live viewer shows authorized gateway call and token totals, diagnostic
+occurrences, public worker status, and available resource memory. The fixture
+also includes illustrative pricing, latency, and CPU metrics.
 
 ![Overview](frames-v3/overview-120x32.png)
 
@@ -31,25 +31,29 @@ minimum: 80 × 24. Narrower supported layouts stack panels and scroll vertically
 
 - Tab / Shift+Tab / arrows left-right: switch pages.
 - Up/down, j/k, Page Up/Down, Home/End: scroll.
-- Doctor shows a completed startup check. s: explicitly recheck setup.
+- Doctor shows a completed fixture check. d: recheck setup.
 - r: refresh runtime fixtures only; it leaves the Doctor result unchanged.
 - Space: cycle runtime refresh 1s → 5s → 20s → paused (default 5s).
-- d: toggle source details. All pages share the refresh cadence.
 - q / Escape / Ctrl+C: exit and restore the terminal.
+
+Source details appear below the panels with a plain header. A solid EOF rule
+marks the end of the scrollable content.
 
 The header shows the fixture Relay version and instance UUID. The current UTC
 clock sits beside the timer below the tabs.
-The timer spans six automatic refreshes. Stacked squares mark elapsed time,
-green squares mark scheduled polls, and the strip clears at the end of the
-sweep. Pausing, changing the cadence, or refreshing manually clears the strip.
-Each panel also shows its sample age and progress toward the next viewer poll.
+The timer spans six automatic refreshes and uses the same colon and period
+marks as the panel countdowns. A scheduled poll starts as a green period and
+becomes a green colon when reached. The strip resets at the end of the sweep,
+when you pause, change the cadence, or refresh manually.
+Polled panels show their sample age and progress toward the next viewer poll.
 Hardware samples follow their own source cadence, and Doctor refreshes manually.
 The mockup performs no local probes or network calls.
 
-Each composition grid uses larger square points across about a third of its
-panel. The point count adapts to the terminal width. The adjacent legend shows
-the percentage and absolute value for each category, including categories too
-small to fill a point.
+Each composition grid uses larger square points across about a third of a
+column-width panel. Panels pack from the left and have one cell of inner
+padding. The point count adapts to the available chart width. The adjacent
+legend shows the percentage and absolute value for each category, including
+categories too small to fill a point.
 Call and token shares use observed completions and reported usage, respectively.
 Separate usage and pricing coverage grids show the share of LLM calls with
 reported usage or available pricing.

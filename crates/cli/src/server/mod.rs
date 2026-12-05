@@ -330,6 +330,21 @@ async fn serve_listener_with_dynamic_inner(
     );
     state.bootstrap_tls = bootstrap_tls;
     state.local_address = Some(listener.local_addr()?);
+    let _activity =
+        state
+            .diagnostics_http
+            .as_mut()
+            .and_then(|adapter| match adapter.start_activity() {
+                Ok(subscription) => subscription,
+                Err(error) => {
+                    log::warn!(
+                        target: "nemo_relay.diagnostics",
+                        event = "diagnostic_activity_unavailable";
+                        "Could not register the gateway activity observer: {error}"
+                    );
+                    None
+                }
+            });
     let instance_id = state.instance_id.clone();
     let sessions = state.sessions.clone();
     let idle_state = state.clone();

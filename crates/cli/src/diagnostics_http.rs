@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Authorized bounded reads. This adapter never touches execution activity or readiness.
-use crate::configuration::BootstrapChallengeKey;
+use crate::{
+    configuration::BootstrapChallengeKey,
+    diagnostic_activity::{Activity, Subscription},
+};
 use axum::{
     Router,
     body::Body,
@@ -16,6 +19,7 @@ use nemo_relay_types::diagnostics::{DiagnosticHttpError, DiagnosticHttpReason as
 use std::sync::{Arc, Mutex};
 
 pub(crate) const PREFIX: &str = "/_nemo_relay/v1/diagnostics";
+pub(crate) const ACTIVITY_PATH: &str = "/_nemo_relay/v1/diagnostics/activity";
 pub(crate) const AUTH_HEADER: &str = "x-nemo-relay-diagnostics-read";
 pub(crate) const MAX_QUERY_BYTES: usize = MAX_DIAGNOSTIC_QUERY_BYTES;
 const DISCOVERY_BYTES: usize = 8192;
@@ -43,6 +47,7 @@ pub(crate) struct DiagnosticsHttp {
     closed: Arc<std::sync::atomic::AtomicBool>,
     shutdown: Arc<tokio::sync::Notify>,
     connections: Arc<tokio::sync::Semaphore>,
+    activity: Option<Arc<Mutex<Activity>>>,
 }
 impl DiagnosticsHttp {
     pub(crate) fn new(
@@ -85,7 +90,21 @@ impl DiagnosticsHttp {
             closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             shutdown: Arc::new(tokio::sync::Notify::new()),
             connections: Arc::new(tokio::sync::Semaphore::new(concurrency)),
+            activity: None,
         })
+    }
+
+    pub(crate) fn start_activity(
+        &mut self,
+    ) -> nemo_relay_types::error::Result<Option<Subscription>> {
+        let discovery = self.reader.discovery();
+        if !discovery.collection_enabled || !discovery.queries_enabled {
+            return Ok(None);
+        }
+        let activity = Arc::new(Mutex::new(Activity::default()));
+        let subscription = Subscription::register(activity.clone())?;
+        self.activity = Some(activity);
+        Ok(Some(subscription))
     }
     /// Plain HTTP never returns diagnostic content or accepts a bearer credential.
     /// The existing bootstrap TLS upgrade supplies the bounded authorized transport.
@@ -108,6 +127,7 @@ impl DiagnosticsHttp {
                 &format!("{PREFIX}/capabilities"),
                 get(authenticated_transport_required),
             )
+            .route(ACTIVITY_PATH, get(authenticated_transport_required))
     }
     pub(crate) fn router(self) -> Router {
         Router::new()
@@ -116,6 +136,7 @@ impl DiagnosticsHttp {
             .route(&format!("{PREFIX}/events"), get(snapshot))
             .route(&format!("{PREFIX}/memory"), get(snapshot))
             .route(&format!("{PREFIX}/capabilities"), get(discovery))
+            .route(ACTIVITY_PATH, get(activity))
             .with_state(self)
     }
     pub(crate) fn close(&self) {
@@ -336,6 +357,31 @@ async fn discovery(
         response_bytes: adapter.capacity,
     };
     if serde_json::to_writer(&mut slot, &value).is_err() {
+        return reader_error(DiagnosticError::SnapshotCapacity);
+    }
+    response(slot)
+}
+
+async fn activity(
+    State(adapter): State<DiagnosticsHttp>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = adapter.authorize(&headers) {
+        return response.into_response();
+    }
+    if uri.query().is_some() {
+        return error(HttpReason::InvalidQuery);
+    }
+    let Some(totals) = &adapter.activity else {
+        return error(HttpReason::Unsupported);
+    };
+    let mut slot = match adapter.reserve() {
+        Ok(slot) => slot,
+        Err(response) => return response.into_response(),
+    };
+    let totals = *totals.lock().unwrap_or_else(|e| e.into_inner());
+    if serde_json::to_writer(&mut slot, &totals).is_err() {
         return reader_error(DiagnosticError::SnapshotCapacity);
     }
     response(slot)

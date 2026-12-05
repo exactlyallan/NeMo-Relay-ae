@@ -75,6 +75,42 @@ async fn authorization_precedes_parsing_and_private_reads() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
 }
+
+#[tokio::test]
+async fn activity_requires_operator_authority_and_the_encrypted_transport() {
+    let context = context(true, 1);
+    let mut adapter = adapter(&context);
+    let token = bootstrap(&adapter).diagnostics_token();
+    let provider = bootstrap(&adapter).client_token();
+    let mut totals = Activity::default();
+    totals.llm_calls.add(2);
+    adapter.activity = Some(Arc::new(Mutex::new(totals)));
+    let plain = adapter.clone().unsecured_router();
+    let protected = adapter.router();
+    for (router, credential, status) in [
+        (plain, Some(token.as_str()), StatusCode::UPGRADE_REQUIRED),
+        (protected.clone(), None, StatusCode::UNAUTHORIZED),
+        (
+            protected.clone(),
+            Some(provider.as_str()),
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let response = router
+            .oneshot(request(ACTIVITY_PATH, credential))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
+    let response = protected
+        .oneshot(request(ACTIVITY_PATH, Some(&token)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let activity: Activity = serde_json::from_value(json(response).await).unwrap();
+    assert_eq!(activity.llm_calls.value.get(), 2);
+}
 #[tokio::test]
 async fn discovery_distinguishes_disabled_collection_and_disabled_queries() {
     for enabled in [true, false] {

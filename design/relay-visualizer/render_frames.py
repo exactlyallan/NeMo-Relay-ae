@@ -58,8 +58,7 @@ for source in sorted(root.glob("*.json")):
             mask = ord(symbol) - 0x2800
             subcells = ((0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3))
             pitch = min(cell_w, cell_h / 2) if symbol == "⠨" else min(cell_w / 2, cell_h / 4)
-            scale = 0.75 if symbol in "⠄⠆" else 0.65
-            size = max(1, math.floor(pitch * scale))
+            size = max(1, math.floor(pitch * 0.65))
             for bit, (column, row) in enumerate(subcells):
                 if mask & (1 << bit):
                     left = round(x0 + (column + 0.5) * cell_w / 2 - size / 2)
